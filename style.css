@@ -318,3 +318,12 @@ body:has(#admin.active) .site-footer,body:has(#checkoutPage.active) .site-footer
   .kx-rv.kx-in{animation:none}
   .product-card,.product-image{transition:none}
 }
+
+/* ===== KRIAA — VISITORS (أنماط خاصة بالتبويب الجديد فقط) ===== */
+.kv-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0 16px}
+.kv-page{padding:9px 0;border-bottom:1px solid #eee}
+.kv-page div{display:flex;justify-content:space-between;gap:12px;font-size:13px}
+.kv-page span{color:#777;white-space:nowrap}
+.kv-page i{display:block;height:4px;margin-top:6px;border-radius:99px;background:#111}
+.kv-more{margin-top:12px}
+@media(max-width:760px){.kv-stats{grid-template-columns:1fr}}
