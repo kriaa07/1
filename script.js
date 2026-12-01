@@ -596,3 +596,115 @@ function goCollection(c){
 
 kxInitMarquee();
 kxReveal();
+
+/* =====================================================================
+   KRIAA — VISITORS (ميزة مستقلة : تسجيل الزيارات + تبويب في الأدمن)
+   ===================================================================== */
+
+/* ---------- تسجيل الزيارات ---------- */
+const KV_SESSION_MS = 30 * 60 * 1000; // زيارة جديدة بعد 30 دقيقة بدون نشاط
+let kvMemory = {}, kvLastPage = "";
+
+function kvUUID(){
+  if (window.crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c === "x" ? r : (r&3|8)).toString(16); });
+}
+function kvGet(k){ try { return localStorage.getItem(k) || kvMemory[k]; } catch(e){ return kvMemory[k]; } }
+function kvSet(k,v){ kvMemory[k] = String(v); try { localStorage.setItem(k, v); } catch(e){} }
+
+function kvIds(){
+  let visitor = kvGet("kv_visitor");
+  if (!visitor) { visitor = kvUUID(); kvSet("kv_visitor", visitor); }
+  let session = kvGet("kv_session");
+  if (!session || Date.now() - Number(kvGet("kv_seen") || 0) > KV_SESSION_MS) { session = kvUUID(); kvSet("kv_session", session); }
+  kvSet("kv_seen", Date.now());
+  return { visitor_id: visitor, session_id: session };
+}
+
+function kvTrack(){
+  const id = document.querySelector(".page.active")?.id;
+  let page = { home: "home", shop: "shop", portfolio: "portfolio", checkoutPage: "checkout" }[id];
+  if (id === "productPage") page = "product:" + String(draft.product?.name || "").slice(0, 100);
+  if (!page) { kvLastPage = ""; return; } // لوحة الإدارة لا تُسجَّل
+  if (page === kvLastPage) return;
+  kvLastPage = page;
+  // أي خطأ في التسجيل لا يؤثر على المتجر
+  sb.functions.invoke("track-visit", { body: { ...kvIds(), page, touch: navigator.maxTouchPoints > 1 } }).catch(() => {});
+}
+
+const kvObserver = new MutationObserver(kvTrack);
+document.querySelectorAll(".page").forEach(p => kvObserver.observe(p, { attributes: true, attributeFilter: ["class"] }));
+kvTrack();
+
+/* ---------- تبويب VISITORS ---------- */
+const KV_PAGE_SIZE = 50;
+let kvRows = [], kvStats = null, kvRequest = 0;
+
+const kvSwitchAdminTab = switchAdminTab;
+switchAdminTab = function(tab){
+  kvSwitchAdminTab(tab);
+  if (tab === "visitors" && currentUserIsAdmin) { $("adminTitle").textContent = "VISITORS / الزوار"; renderVisitorsAdmin(); }
+};
+
+function kvPageName(p){
+  const names = { home: "الرئيسية", shop: "المتجر", portfolio: "Portfolio", checkout: "صفحة الطلب" };
+  if (names[p]) return names[p];
+  return p.startsWith("product:") ? "منتج: " + p.slice(8) : p;
+}
+function kvDate(v){
+  return new Date(v).toLocaleString("fr-TN", { timeZone: "Africa/Tunis", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+async function kvFetchRows(from){
+  const { data, error } = await sb.from("site_visits").select("*")
+    .order("created_at", { ascending: false }).order("id", { ascending: false })
+    .range(from, from + KV_PAGE_SIZE - 1);
+  if (error) throw error;
+  return data || [];
+}
+
+async function renderVisitorsAdmin(){
+  const el = $("adminContent"), request = ++kvRequest;
+  el.innerHTML = '<div class="loading-box">جاري تحميل الزيارات...</div>';
+  try {
+    const [stats, rows] = await Promise.all([sb.rpc("get_visit_stats"), kvFetchRows(0)]);
+    if (stats.error) throw stats.error;
+    if (request !== kvRequest || adminTab !== "visitors") return;
+    kvStats = stats.data; kvRows = rows;
+    kvDraw();
+  } catch(e) {
+    console.error(e);
+    if (request === kvRequest && adminTab === "visitors") el.innerHTML = `<div class="admin-box"><p>تعذر تحميل الزيارات.</p><small>${esc(e.message)}</small></div>`;
+  }
+}
+
+function kvDraw(){
+  const s = kvStats, pages = s.pages || [], max = Math.max(1, ...pages.map(p => p.views));
+  $("adminContent").innerHTML = `
+  <div class="admin-top-actions"><button class="mini-btn" onclick="renderVisitorsAdmin()">↻ تحديث</button></div>
+  <div class="kv-stats">
+    <div class="stat-card"><small>إجمالي الزيارات</small><strong>${Number(s.visits)}</strong></div>
+    <div class="stat-card"><small>الزوار المختلفون (تقريباً)</small><strong>${Number(s.visitors)}</strong></div>
+    <div class="stat-card"><small>مشاهدات الصفحات</small><strong>${Number(s.views)}</strong></div>
+  </div>
+  <div class="admin-box"><h3>أكثر الصفحات زيارة</h3>
+    ${pages.map(p => `<div class="kv-page"><div><b>${esc(kvPageName(p.page))}</b><span>${Number(p.views)} مشاهدة · ${Number(p.visitors)} زائر</span></div><i style="width:${p.views / max * 100}%"></i></div>`).join("") || '<div class="empty">لا توجد زيارات بعد.</div>'}
+  </div>
+  <div class="admin-box"><h3>تفاصيل الزوار</h3>
+    <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>IP</th><th>الجهاز</th><th>النظام</th><th>المتصفح</th><th>الصفحة</th><th>وقت الدخول</th></tr></thead>
+    <tbody>${kvRows.map(r => `<tr><td><bdi dir="ltr">${esc(r.ip || "-")}</bdi></td><td>${esc(r.device)}</td><td><bdi dir="ltr">${esc(r.os)}</bdi></td><td>${esc(r.browser)}</td><td>${esc(kvPageName(r.page))}</td><td><bdi dir="ltr">${esc(kvDate(r.created_at))}</bdi></td></tr>`).join("") || '<tr><td colspan="6" class="empty">لا توجد زيارات بعد.</td></tr>'}</tbody></table></div>
+    ${kvRows.length < s.views ? '<button class="mini-btn kv-more" onclick="kvLoadMore(this)">عرض المزيد</button>' : ""}
+  </div>`;
+}
+
+async function kvLoadMore(btn){
+  btn.disabled = true;
+  const request = kvRequest;
+  try {
+    const rows = await kvFetchRows(kvRows.length);
+    if (request !== kvRequest || adminTab !== "visitors") return;
+    const seen = new Set(kvRows.map(r => r.id));
+    kvRows = kvRows.concat(rows.filter(r => !seen.has(r.id)));
+    kvDraw();
+    if (!rows.length) document.querySelector(".kv-more")?.remove();
+  } catch(e) { btn.disabled = false; toast(e.message); }
+}
